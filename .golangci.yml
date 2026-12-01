@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026 Dinko Korunic
+# SPDX-License-Identifier: MIT
+
+version: "2"
+linters:
+  default: all
+  disable:
+    - cyclop
+    - depguard
+    - dupl
+    # Same rename trap as wsl below: `default: all` re-enables this under its
+    # v5 name, and nearly every hit is a stdlib or wire struct (http.Server,
+    # exec.Cmd, OpenAI request types) whose zero fields are intended.
+    - exhaustruct
+    - exhaustruct_v5
+    - forbidigo
+    - funlen
+    - gochecknoglobals
+    - gocognit
+    # Deprecated in favour of gomodguard_v2, which `default: all` already
+    # enables; naming it here only silences the deprecation warning.
+    - gomodguard
+    - lll
+    - mnd
+    # Every JSON tag here mirrors an external wire format (OpenAI's API in
+    # snake_case, Claude Code's stream-json and rate-limit events in a mix of
+    # snake_case and camelCase), so no single case rule can hold.
+    - tagliatelle
+    - varnamelen
+    - wrapcheck
+    - noinlineerr
+    # `default: all` re-enables the deprecated `wsl` unless it is named too.
+    - wsl
+    - wsl_v5
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+      - ".*_test\\.go$"
+formatters:
+  enable:
+    - gci
+    - gofmt
+    - gofumpt
+    - goimports
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$

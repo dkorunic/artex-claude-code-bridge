@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 Dinko Korunic
+# SPDX-License-Identifier: MIT
+
+version: 2
+before:
+  hooks:
+    - go mod tidy
+    - go test ./...
+builds:
+  - flags:
+      - -trimpath
+    env:
+      - CGO_ENABLED=0
+    ldflags: |
+      -s -w -extldflags '-static' -X "main.GitTag={{.Tag}}" -X "main.GitCommit={{.ShortCommit}}" -X "main.GitDirty= " -X "main.BuildTime={{.Date}}"
+    # Only where Claude Code's OS sandbox (Seatbelt, bubblewrap) exists: the
+    # bridge relies on it to keep the agent off the network and out of $HOME.
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+universal_binaries:
+  - replace: true
+changelog:
+  sort: asc
+archives:
+  - name_template: >-
+      {{ .ProjectName }}_
+      {{- title .Os }}_
+      {{- if eq .Arch "amd64" }}x86_64
+      {{- else if eq .Arch "386" }}i386
+      {{- else }}{{ .Arch }}{{ end }}
+      {{- if .Arm }}v{{ .Arm }}{{ end }}
+      {{- if not (eq .Amd64 "v1") }}{{ .Amd64 }}{{ end }}
+    files:
+      - README.md
+      - LICENSE
+checksum:
+  name_template: "checksums.txt"
+snapshot:
+  version_template: "{{ .Tag }}-next"
