@@ -22,6 +22,8 @@ var networkDeny = []string{
 // Options are the CLI settings that don't vary per request.
 type Options struct {
 	Effort, Python, KeyFile string
+	// SessionID, if set, is passed as --session-id (see bridge's roundDir).
+	SessionID string
 	// DenyRead adds paths the agent may not read (beyond $HOME); AllowRead
 	// re-opens paths inside them (the round's own work dir). Real paths only:
 	// the sandbox matches resolved paths, so resolve symlinks first.
@@ -47,6 +49,9 @@ func (o Options) Args(model string, codeMode bool) ([]string, error) {
 		"--restricted", "--strict-mcp-config",
 		"--permission-mode", "dontAsk", "--permission-prompts", "none",
 		"--disallowedTools", strings.Join(networkDeny, ","),
+	}
+	if o.SessionID != "" {
+		args = append(args, "--session-id", o.SessionID)
 	}
 	settings := map[string]any{
 		// OS sandbox for Bash, so it covers Python too: no network (only

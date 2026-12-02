@@ -6,6 +6,7 @@ package bridge
 import (
 	"context"
 	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -52,7 +54,9 @@ func (c *Server) complete(ctx context.Context, model string, req *openai.ChatReq
 			time.Unix(until, 0).Format(time.RFC3339))}
 	}
 
-	dir, err := os.MkdirTemp(c.WorkRoot, "artex-round-*")
+	slot := c.takeSlot(codemode.ConversationNonce(req.Messages))
+	defer c.releaseSlot(slot) // deferred first, so it runs after the cleanup below
+	dir, session, err := c.roundDir(ctx, slot)
 	if err != nil {
 		return result{}, err
 	}
@@ -77,7 +81,9 @@ func (c *Server) complete(ctx context.Context, model string, req *openai.ChatReq
 	if err := c.CheckSandbox(ctx); err != nil {
 		return result{}, err
 	}
-	args, err := c.options(dir).Args(model, codeMode)
+	opts := c.options(dir)
+	opts.SessionID = session
+	args, err := opts.Args(model, codeMode)
 	if err != nil {
 		return result{}, err
 	}
@@ -297,15 +303,84 @@ func RemoveTree(ctx context.Context, dir string) error {
 	return os.RemoveAll(dir)
 }
 
-// removeCLITempDir removes the empty per-session dir the CLI leaves under
-// <tmp>/claude-<uid>/ for each round (named after the round's real path with
-// "/" as "-"). Best effort: a name mismatch only leaves it behind.
-func removeCLITempDir(ctx context.Context, roundDir string) {
+// cliTempDirs are the per-session dirs the CLI makes under <tmp>/claude-<uid>/
+// for a round (named after the round's real path with "/" as "-").
+func cliTempDirs(roundDir string) []string {
 	slug := strings.ReplaceAll(realPath(roundDir), "/", "-")
 	if !strings.Contains(slug, "artex-round-") {
+		return nil
+	}
+	var dirs []string
+	for _, root := range cliTempRoots() {
+		dirs = append(dirs, filepath.Join(root, slug))
+	}
+
+	return dirs
+}
+
+// removeCLITempDir removes the round's dirs under <tmp>/claude-<uid>/. Best
+// effort: a name mismatch only leaves them behind.
+func removeCLITempDir(ctx context.Context, roundDir string) {
+	for _, d := range cliTempDirs(roundDir) {
+		_ = RemoveTree(ctx, d)
+	}
+}
+
+// takeSlot reserves a work-dir slot, preferring the conversation's own (from
+// its nonce), so its consecutive rounds reuse one path. The caller holds
+// c.sem, so a slot is free; -1 (never expected) means a random dir.
+func (c *Server) takeSlot(nonce string) int {
+	pref := 0
+	if nonce != "" && len(c.slotBusy) > 0 { // the nonce is hex: 16 buckets is plenty for -concurrency
+		pref = max(strings.IndexByte("0123456789abcdef", nonce[0]), 0) % len(c.slotBusy)
+	}
+	c.slotMu.Lock()
+	defer c.slotMu.Unlock()
+	for i := range c.slotBusy {
+		if s := (pref + i) % len(c.slotBusy); !c.slotBusy[s] {
+			c.slotBusy[s] = true
+
+			return s
+		}
+	}
+
+	return -1
+}
+
+func (c *Server) releaseSlot(s int) {
+	if s < 0 {
 		return
 	}
-	for _, root := range cliTempRoots() {
-		_ = RemoveTree(ctx, filepath.Join(root, slug))
+	c.slotMu.Lock()
+	c.slotBusy[s] = false
+	c.slotMu.Unlock()
+}
+
+// roundDir makes the round's work dir and picks its CLI session ID. The CLI
+// writes both (cwd, sandbox paths, its session temp dir, a hash of the
+// settings) into a sandbox note it places after the conversation, where its
+// cache marker sits: a random dir and session per round re-wrote ~3.4k tokens
+// of cache every round (measured; a fixed path plus session ID writes 0).
+// So each slot reuses one path and session ID, but only as a freshly created
+// dir with no CLI temp dir left from an earlier round; otherwise the round
+// gets a random dir and session: a cache miss, never another round's files.
+func (c *Server) roundDir(ctx context.Context, slot int) (string, string, error) {
+	if slot >= 0 {
+		dir := filepath.Join(c.WorkRoot, "artex-round-slot"+strconv.Itoa(slot))
+		_ = RemoveTree(ctx, dir) // normally already gone: the last round's cleanup
+		removeCLITempDir(ctx, dir)
+		gone := true
+		for _, d := range cliTempDirs(dir) {
+			if _, err := os.Lstat(d); !errors.Is(err, fs.ErrNotExist) {
+				gone = false
+			}
+		}
+		if gone && os.Mkdir(dir, 0o700) == nil {
+			return dir, c.sessions[slot], nil
+		}
+		log.Printf("work-dir slot %d is not clean; this round uses a random dir (prompt cache miss)", slot)
 	}
+	dir, err := os.MkdirTemp(c.WorkRoot, "artex-round-*")
+
+	return dir, "", err
 }

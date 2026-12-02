@@ -22,6 +22,7 @@ import (
 
 	"github.com/dkorunic/artex-claude-code-bridge/internal/claudecli"
 	"github.com/dkorunic/artex-claude-code-bridge/internal/netguard"
+	"github.com/dkorunic/artex-claude-code-bridge/internal/textutil"
 )
 
 var (
@@ -53,11 +54,23 @@ type Server struct { // betteralign:ignore (embedded Config stays first)
 	overageUntil atomic.Int64 // unix time; Extra Usage seen, rounds refused until then
 	inflight     atomic.Int64 // requests being read, queued or run
 	denyRead     []string     // extra sandbox read denials, see denyReadPaths
+	slotMu       sync.Mutex
+	slotBusy     []bool   // work-dir slots in use, one per -concurrency slot (see roundDir)
+	sessions     []string // fixed CLI session ID per slot
 }
 
 // New returns a Server for cfg, allowing cfg.Concurrency parallel rounds.
 func New(cfg Config) *Server {
-	return &Server{Config: cfg, sem: make(chan struct{}, cfg.Concurrency), denyRead: denyReadPaths(cfg)}
+	sessions := make([]string, cfg.Concurrency)
+	for i := range sessions {
+		h := textutil.RandHex(16) // a v4 UUID, as --session-id requires
+		sessions[i] = h[:8] + "-" + h[8:12] + "-4" + h[13:16] + "-8" + h[17:20] + "-" + h[20:]
+	}
+
+	return &Server{
+		Config: cfg, sem: make(chan struct{}, cfg.Concurrency), denyRead: denyReadPaths(cfg),
+		slotBusy: make([]bool, cfg.Concurrency), sessions: sessions,
+	}
 }
 
 // denyReadPaths are the paths, beyond $HOME, that no round's agent may read:

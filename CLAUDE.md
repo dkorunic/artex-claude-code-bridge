@@ -145,6 +145,19 @@ on:
   `ArtexArgError` still gets fixed. The hook runs **outside the sandbox**:
   keep it a fixed command that only reads its stdin. Recheck with a `-claude`
   wrapper that tees stdout and sums the `assistant` lines' `usage`.
+- **Stable round paths (`roundDir`, `TestRoundDirSlots`):** the CLI puts a
+  ~2k-token "Bash command sandbox" note *after* the conversation, carrying
+  its cache marker. That note holds the cwd, the sandbox paths, the session
+  ID (in its temp paths) and a hash of `--settings`. With a random dir and
+  session per round it re-wrote ~3.4–5k tokens of cache every round. Each
+  `-concurrency` slot therefore reuses `artex-round-slot<N>` with a fixed
+  per-process `--session-id`. A conversation prefers slot `nonce[0] % N`
+  (`takeSlot`). Measured: repeat rounds write 0 and read everything. A slot
+  dir is only reused when `os.Mkdir` creates it fresh and its CLI temp dirs
+  are gone; otherwise the round falls back to a random dir and session (a
+  cache miss, never another round's files). The slot is released *after*
+  cleanup (defer order). Found by diffing two rounds' API requests through a
+  logging proxy (`ANTHROPIC_BASE_URL`).
 - Prompts go via **stdin**, never argv (planner prompts are 70 KB+), as
   `--input-format stream-json`: one user message whose content blocks are
   `codemode.BuildPrompt`'s output. Output is `stream-json`; the bridge reads the
