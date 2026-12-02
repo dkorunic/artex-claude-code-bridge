@@ -76,7 +76,7 @@ on:
 - **Lockdown layers in `claudecli.Options.Args`, all required:**
   - `--restricted --strict-mcp-config`: no user plugins, hooks or MCP servers
     (they could reach the network, e.g. Chrome control).
-  - `--permission-mode dontAsk` + `--allowedTools "Bash(python3 round.py)",Read,Write,Edit`:
+  - `--permission-mode dontAsk` + `--allowedTools "Bash(python3 round.py)",Read,Write`:
     an exact-command allowlist (`claudecli.Script`); anything else is denied
     without prompting. `TestPromptMatchesAllowlist` keeps the prompt's command
     in step with it.
@@ -129,6 +129,13 @@ on:
   keeps it only if its top-level `type` matches: json/v2 merges into an
   existing struct, so reusing one let an earlier line's `is_error` leak into
   the result (`TestRunResultNotMerged`).
+- **Token cost per round (measured, CLI 2.1.322, haiku):** each API call
+  resends the tool definitions (Bash alone, with its sandbox notes, is ~6k
+  tokens). `--system-prompt claudecli.SystemPrompt` replaces the ~2.4k default.
+  The prompt tells the model to Write and run round.py *in one response*: without
+  that it takes 3 calls instead of 2 (21.3k → 16.8k tokens for a small round).
+  Edit was dropped from `--tools` (Write suffices). Recheck with a `-claude`
+  wrapper that tees stdout and sums the `assistant` lines' `usage`.
 - Prompts go via **stdin**, never argv (planner prompts are 70 KB+), as
   `--input-format stream-json`: one user message whose content blocks are
   `codemode.BuildPrompt`'s output. Output is `stream-json`; the bridge reads the

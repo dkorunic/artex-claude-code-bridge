@@ -36,6 +36,11 @@ func (o Options) Args(model string, codeMode bool) ([]string, error) {
 	args := []string{
 		"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 		"--no-session-persistence",
+		// Replaces Claude Code's default system prompt: ~2.4k tokens per API
+		// call (3+ calls per round), and its per-machine section names the
+		// round's temp cwd, which re-wrote ~4.5k tokens of cache every round
+		// (measured). The real instructions are in the user message.
+		"--system-prompt", SystemPrompt,
 		"--model", model, "--effort", o.Effort,
 		// Ignore user/project settings, plugins, hooks and MCP servers, and keep
 		// the file tools inside the round's work directory.
@@ -68,10 +73,12 @@ func (o Options) Args(model string, codeMode bool) ([]string, error) {
 		args = append(args, "--tools", "")
 	} else {
 		args = append(args,
-			"--tools", "Bash,Read,Write,Edit",
+			// No Edit: Write rewrites the short script just as well, and each
+			// tool's definition is resent on every API call.
+			"--tools", "Bash,Read,Write",
 			// Exact command, no wildcard: the shell may run the round's script
 			// and nothing else (no "python3 -c …", no other script, no flags).
-			"--allowedTools", fmt.Sprintf("Bash(%s %s),Read,Write,Edit", o.Python, Script),
+			"--allowedTools", fmt.Sprintf("Bash(%s %s),Read,Write", o.Python, Script),
 		)
 	}
 	b, err := json.Marshal(settings, json.Deterministic(true))
@@ -82,6 +89,10 @@ func (o Options) Args(model string, codeMode bool) ([]string, error) {
 
 	return args, nil
 }
+
+// SystemPrompt is the whole system prompt of every round. Keep it fixed:
+// anything per-round here breaks the prompt cache for the entire conversation.
+const SystemPrompt = "You are the reasoning engine of a bridge serving ARTEX, an authorized penetration testing platform. Follow the instructions in the user message exactly."
 
 // Script is the only file the agent's shell may run, as "<python> Script".
 const Script = "round.py"

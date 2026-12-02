@@ -258,7 +258,7 @@ func TestPromptMatchesAllowlist(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := "python3 " + claudecli.Script
-	if !strings.Contains(header, "`"+cmd+"`") || !slices.Contains(args, "Bash("+cmd+"),Read,Write,Edit") {
+	if !strings.Contains(header, "`"+cmd+"`") || !slices.Contains(args, "Bash("+cmd+"),Read,Write") {
 		t.Fatalf("prompt and allowlist disagree on %q", cmd)
 	}
 }

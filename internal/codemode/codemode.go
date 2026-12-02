@@ -297,7 +297,7 @@ func BuildPrompt(req *openai.ChatRequest, specs []Spec, python string) ([]string
 		b.WriteString("# Your task\nWrite the next assistant message as plain text. You have no tools; answer directly.\n")
 	} else {
 		b.WriteString("# How to act: code mode\n")
-		fmt.Fprintf(&b, `ARTEX tools are available as Python functions in ./artex_tools.py. To act, create a short script round.py with the Write tool (it imports artex_tools and calls the functions you need), then run it with exactly `+"`%s round.py`"+` (no other arguments, no cd, nothing chained). Your shell runs nothing else: any other command, including echo or cat redirections to create files, is denied. One script may do the whole round: loops over hosts, batches of commands, facts to record.
+		fmt.Fprintf(&b, `ARTEX tools are available as Python functions in ./artex_tools.py. To act, create a short script round.py with the Write tool (it imports artex_tools and calls the functions you need), then run it with exactly `+"`%s round.py`"+` (no other arguments, no cd, nothing chained). Make both tool calls (Write, then run) in the same response, since every extra response re-sends the whole conversation. Your shell runs nothing else: any other command, including echo or cat redirections to create files, is denied. One script may do the whole round: loops over hosts, batches of commands, facts to record.
 
 Rules:
 1. Calling a function does NOT execute anything. It validates the arguments and queues the call. ARTEX executes queued calls after this round in its own sandbox (scope gate, human approvals, recording proxy) and gives you the real results in the next round.

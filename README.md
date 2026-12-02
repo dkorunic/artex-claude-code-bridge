@@ -283,7 +283,7 @@ flowchart LR
     artex -->|"loopback or Docker bridge IP"| http
     outside -.->|"refused"| http
     http --> env --> cli
-    cli -->|"only Bash(python3 round.py), Read, Write, Edit"| py
+    cli -->|"only Bash(python3 round.py), Read, Write"| py
     py -->|"record calls"| wd
     wd --> reader -->|"tool_calls"| artex
     cli -->|"model requests"| anthropic
@@ -294,7 +294,7 @@ flowchart LR
 
 | Layer | What it does |
 |---|---|
-| **Agent shell** | Only `python3 round.py` may run (exact allowlist, `--permission-mode dontAsk`). The Read, Write and Edit tools are confined to the work dir. No MCP servers, plugins or hooks (`--restricted`). |
+| **Agent shell** | Only `python3 round.py` may run (exact allowlist, `--permission-mode dontAsk`). The Read and Write tools are confined to the work dir. No MCP servers, plugins or hooks (`--restricted`). |
 | **OS sandbox** | Always on, for every round (there is no switch), and fail-closed: startup requires Seatbelt (macOS) or bubblewrap + socat (Linux); the CLI runs with `sandbox.failIfUnavailable`; and before the first round (and again after the `claude` binary changes) the bridge checks that the CLI accepted the sandbox settings, since it skips invalid ones silently. If any check fails, the bridge doesn't start or answers 503. The agent's processes get no network access. They can't read `$HOME`, other rounds (from any bridge), `-debug-dir`, `CLAUDE_CONFIG_DIR` or the CLI's temp root (other Claude Code sessions), and can't write outside their work dir. |
 | **Environment** | Allowlist of exact names only (`PATH`, `HOME`, locale, XDG dirs, proxies, Anthropic routing), plus `-pass-env`. `BRIDGE_API_KEY` and parent Claude Code session variables never pass. Startup refuses Anthropic credentials, or a proxy/base URL containing `@` or not parseable, unless `-allow-env-credentials`. |
 | **Processes** | Each round's processes form their own process group, killed on timeout, cancel and shutdown. Every process also gets a CPU-time limit (`ulimit -t`), including one that escapes the group with `setsid`. Cleanup removes a round's files even if the agent `chmod 0`'d or `chflags uchg`'d them. |
