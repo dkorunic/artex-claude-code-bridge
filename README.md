@@ -12,6 +12,30 @@ writing to test.
 
 Each request runs one `claude -p` round in a fresh, sandboxed work directory.
 
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A as ARTEX
+    participant B as Bridge
+    participant C as claude -p
+    participant P as python3 round.py (sandboxed)
+    participant T as Target
+    A->>B: POST /v1/chat/completions (messages, tools)
+    B->>B: client IP, browser and auth checks, limits
+    B->>B: fresh work dir with artex_tools.py and tools.json
+    B->>C: prompt on stdin (stream-json)
+    C->>P: write round.py and run it
+    P->>P: stubs validate arguments, append to calls.jsonl
+    P-->>C: done, or ArtexArgError (fix and rerun)
+    C-->>B: result line (text, usage)
+    B->>B: read calls.jsonl, drop duplicates, redact nonce, remove work dir
+    B-->>A: tool_calls (finish_reason tool_calls)
+    Note over B,P: the bridge side never executes a tool or reaches a target
+    A->>T: execute behind scope gate, approvals, recording proxy
+    T-->>A: output
+    A->>B: next request with the tool results (framed as UNTRUSTED)
+```
+
 - **With `tools` in the request: code mode.**
   - The bridge writes `artex_tools.py`, one stub function per tool.
   - Claude writes `round.py`, which calls the stubs, and runs it with
@@ -193,6 +217,42 @@ install -m 600 /dev/stdin ~/.config/artex-bridge/key <<<"sk-ant-..."
 `BRIDGE_API_KEY` (environment variable) is the required bearer key.
 
 ## Security model
+
+```mermaid
+flowchart LR
+    artex["ARTEX"]
+    outside["Public addresses, browsers"]
+    target["Target"]
+    anthropic["Anthropic API"]
+
+    subgraph host["Host"]
+        subgraph bridge["Bridge process"]
+            http["HTTP guard: client IP, Bearer key, Origin, Host, Content-Type, size limits"]
+            env["Child env allowlist"]
+            reader["calls.jsonl reader: regular file only, size caps, offered tools only"]
+        end
+        subgraph group["Per-round process group: ulimit -t, killed on timeout and shutdown"]
+            cli["claude -p --restricted --strict-mcp-config, dontAsk allowlist"]
+            subgraph sandbox["OS sandbox: Seatbelt or bubblewrap, fail-closed"]
+                py["python3 round.py + artex_tools.py"]
+                wd[("Round work dir: the only readable and writable place")]
+            end
+        end
+        secrets[("$HOME, other rounds, debug dir, CLAUDE_CONFIG_DIR, CLI temp root")]
+    end
+    net(("Network"))
+
+    artex -->|"loopback or Docker bridge IP"| http
+    outside -. "refused" .-x http
+    http --> env --> cli
+    cli -->|"only Bash(python3 round.py), Read, Write, Edit"| py
+    py -->|"record calls"| wd
+    wd --> reader -->|"tool_calls"| artex
+    cli -->|"model requests"| anthropic
+    py -. "denyRead" .-x secrets
+    py -. "allowedDomains: none" .-x net
+    artex -->|"scope gate, approvals, proxy"| target
+```
 
 | Layer | What it does |
 |---|---|
