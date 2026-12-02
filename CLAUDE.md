@@ -134,7 +134,16 @@ on:
   tokens). `--system-prompt claudecli.SystemPrompt` replaces the ~2.4k default.
   The prompt tells the model to Write and run round.py *in one response*: without
   that it takes 3 calls instead of 2 (21.3k → 16.8k tokens for a small round).
-  Edit was dropped from `--tools` (Write suffices). Recheck with a `-claude`
+  Edit was dropped from `--tools` (Write suffices). `claudecli.StopHook` (a
+  `PostToolUse` hook on Bash in `--settings`) returns `{"continue":false}`
+  after a clean script run, so no closing call re-reads the conversation:
+  16.8k → 8.2k for a small round, 191k → 95k for a large one. The note is the
+  text the model writes *before* its tool calls; with the hook the result
+  line's `result` is empty (`terminal_reason: hook_stopped`), so `Run` falls
+  back to the latest assistant text. PostToolUse fires only on exit 0
+  (verified), and output mentioning "error" keeps the round going, so an
+  `ArtexArgError` still gets fixed. The hook runs **outside the sandbox**:
+  keep it a fixed command that only reads its stdin. Recheck with a `-claude`
   wrapper that tees stdout and sums the `assistant` lines' `usage`.
 - Prompts go via **stdin**, never argv (planner prompts are 70 KB+), as
   `--input-format stream-json`: one user message whose content blocks are

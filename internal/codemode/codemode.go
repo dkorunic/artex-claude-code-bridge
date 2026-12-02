@@ -305,7 +305,7 @@ Rules:
 3. Work in a loop across rounds: this round, queue the actions; next round, read the real results in the conversation and decide what comes next. Never record a fact or finding about something whose result you have not seen in a "Result of" section.
 4. Use the exact argument names from the signatures below (full JSON Schemas are in ./tools.json). If a call raises ArtexArgError, fix the call and re-run the script; identical calls are de-duplicated.
 5. If no action is needed (the task is complete or you only need to reply), do not queue anything and just answer in text.
-6. After the script has run, end with a short plain-text note to ARTEX on what you queued and why. That note becomes the assistant message content.
+6. Start that response with a short plain-text note to ARTEX on what you queue and why, then make the two tool calls. That note becomes the assistant message content, and a clean run ends the round (no further response). If the run fails, fix the script and run it again, with an updated note.
 
 ## Tool signatures (? = optional)
 `, python)

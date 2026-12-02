@@ -263,6 +263,21 @@ for a; do last=$a; done
 // Only lines whose top-level type is "result" count, each decoded fresh:
 // json/v2 merges into an existing struct, so an earlier matching line's
 // is_error once leaked into a successful result.
+// A round ended by StopHook has an empty result: the reply is the latest
+// assistant text, written before the tool calls. A real result wins.
+func TestRunHookStoppedUsesAssistantText(t *testing.T) {
+	bin := fakeCLI(t, `cat >/dev/null
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"first try"}]}}'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"queued a scan"},{"type":"tool_use","name":"Write"}]}}'
+echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"}]}}'
+echo '{"type":"result","result":"","terminal_reason":"hook_stopped"}'
+`)
+	out, _, _, err := Run(t.Context(), bin, time.Minute, nil, nil, t.TempDir(), nil)
+	if err != nil || out.Result != "queued a scan" {
+		t.Fatalf("result %q err %v", out.Result, err)
+	}
+}
+
 func TestRunResultNotMerged(t *testing.T) {
 	bin := fakeCLI(t, `cat >/dev/null
 echo '{"type":"system","note":{"type":"result"},"is_error":true,"api_error_status":429,"result":"stale"}'

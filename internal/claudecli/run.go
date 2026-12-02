@@ -102,8 +102,25 @@ func Run(ctx context.Context, binary string, cpu time.Duration, args, env []stri
 	// value and only counts if its top-level type matches: json/v2 merges into
 	// an existing struct, so fields of an earlier line would otherwise leak
 	// into the result, and the substring test alone could match a nested object.
+	var lastText string // latest assistant text block: the reply when StopHook ends the round
 	for line := range bytes.Lines(stdout.Bytes()) {
 		switch {
+		case bytes.Contains(line, []byte(`"type":"assistant"`)):
+			var a struct {
+				Type    string `json:"type"`
+				Message struct {
+					Content []struct {
+						Text string `json:"text"`
+					} `json:"content"`
+				} `json:"message"`
+			}
+			if json.Unmarshal(line, &a, lenient) == nil && a.Type == "assistant" {
+				for _, c := range a.Message.Content {
+					if c.Text != "" { // only text blocks have "text"
+						lastText = c.Text
+					}
+				}
+			}
 		case bytes.Contains(line, []byte(`"type":"result"`)):
 			var r Result
 			if json.Unmarshal(line, &r, lenient) == nil && r.Type == "result" {
@@ -135,6 +152,11 @@ func Run(ctx context.Context, binary string, cpu time.Duration, args, env []stri
 		log.Printf("claude gave no result; stdout: %q", textutil.Truncate(stdout.String(), 2000))
 
 		return out, rl, started, fmt.Errorf("%w (details in the bridge log)", errNoResult)
+	}
+	if out.Result == "" && !out.IsError {
+		// A round ended by StopHook has an empty result: its note was the text
+		// written before the tool calls.
+		out.Result = lastText
 	}
 
 	return out, rl, started, nil
