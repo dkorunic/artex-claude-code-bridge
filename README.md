@@ -238,19 +238,19 @@ flowchart LR
                 wd[("Round work dir: the only readable and writable place")]
             end
         end
-        secrets[("$HOME, other rounds, debug dir, CLAUDE_CONFIG_DIR, CLI temp root")]
+        secrets[("HOME, other rounds, debug dir, CLAUDE_CONFIG_DIR, CLI temp root")]
     end
     net(("Network"))
 
     artex -->|"loopback or Docker bridge IP"| http
-    outside -. "refused" .-x http
+    outside -.->|"refused"| http
     http --> env --> cli
     cli -->|"only Bash(python3 round.py), Read, Write, Edit"| py
     py -->|"record calls"| wd
     wd --> reader -->|"tool_calls"| artex
     cli -->|"model requests"| anthropic
-    py -. "denyRead" .-x secrets
-    py -. "allowedDomains: none" .-x net
+    py -.->|"blocked: denyRead"| secrets
+    py -.->|"blocked: no allowed domains"| net
     artex -->|"scope gate, approvals, proxy"| target
 ```
 
