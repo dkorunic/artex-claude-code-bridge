@@ -88,6 +88,27 @@ curl -s http://127.0.0.1:9898/v1/chat/completions \
 - **A custom hostname** for the bridge needs `-allow-host <name>`.
 - **Restarts:** pause ARTEX tasks before restarting the bridge.
 
+The same profile in ARTEX's `.env.safe`. Complete production examples:
+[`examples/.env.safe`](examples/.env.safe) and
+[`examples/docker-compose.safe.yml`](examples/docker-compose.safe.yml)
+(ARTEX's compose file plus `extra_hosts` for Linux).
+
+```sh
+ARTEX_LLM_PROVIDER=openai          # explicit: a stray ANTHROPIC_API_KEY would otherwise win
+OPENAI_API_KEY=<BRIDGE_API_KEY>    # sent as the bearer token; mismatch → 401
+ARTEX_LLM_MODEL=claude-code
+ARTEX_LLM_BASE_URL=http://host.docker.internal:9898/v1
+ARTEX_LLM_PROXY=                   # empty: requests must reach the bridge directly
+ARTEX_LLM_STREAM=1                 # keepalives during long rounds avoid client timeouts
+```
+
+- **Not `openai-responses`:** the bridge serves only `/v1/chat/completions`.
+- **Linux startup order:** the compose stack gets its own `br-…` network, and
+  the bridge picks its Docker listen addresses at startup. Run
+  `docker compose up` first, then start or restart the bridge.
+- **1M context:** with `-model 'opus[1m]'`, also raise ARTEX's context window
+  setting to 1000K, or it compacts at its 200K default.
+
 ### Anthropic API key (recommended)
 
 ```sh
