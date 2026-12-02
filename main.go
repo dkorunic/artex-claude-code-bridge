@@ -55,7 +55,7 @@ func main() {
 	docker := flag.Bool("docker", true, "also listen on Docker/Podman bridge interface IPs (Linux) and accept their subnets")
 	allow := flag.String("allow", "", "extra comma-separated private CIDRs allowed as clients (e.g. 192.168.65.0/24)")
 	flag.StringVar(&c.Claude, "claude", "claude", "Claude Code CLI binary")
-	flag.StringVar(&c.Model, "model", "opus", "model used for model \"claude-code\"")
+	flag.StringVar(&c.Model, "model", "sonnet", "model used for model \"claude-code\"")
 	flag.StringVar(&c.Effort, "effort", "high", "reasoning effort (low, medium, high, xhigh, max)")
 	flag.StringVar(&c.Python, "python", "python3", "Python interpreter Claude Code may run")
 	flag.StringVar(&c.WorkRoot, "workdir", "", "parent dir for per-round work dirs (default: OS temp)")

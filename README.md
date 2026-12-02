@@ -81,7 +81,7 @@ sequenceDiagram
 go build -o artex-claude-code-bridge .           # or: task build
 
 export BRIDGE_API_KEY=$(openssl rand -hex 32)    # required, min. 16 chars
-./artex-claude-code-bridge                       # 127.0.0.1:9898, opus, effort high
+./artex-claude-code-bridge                       # 127.0.0.1:9898, sonnet, effort high
 ```
 
 ```sh
@@ -129,7 +129,7 @@ ARTEX_LLM_STREAM=1                 # keepalives during long rounds avoid client 
 - **Linux startup order:** the compose stack gets its own `br-…` network, and
   the bridge picks its Docker listen addresses at startup. Run
   `docker compose up` first, then start or restart the bridge.
-- **1M context:** with `-model 'opus[1m]'`, also raise ARTEX's context window
+- **1M context:** with `-model 'sonnet[1m]'`, also raise ARTEX's context window
   setting to 1000K, or it compacts at its 200K default.
 
 #### OpenAI Responses (`openai-responses`)
@@ -238,7 +238,7 @@ install -m 600 /dev/stdin ~/.config/artex-bridge/key <<<"sk-ant-..."
 | `-docker` | `true` | also listen on Docker/Podman bridge IPs and accept their subnets |
 | `-allow` | | extra private client CIDRs, e.g. `192.168.65.0/24` |
 | `-allow-host` | | extra `Host` names (DNS-rebinding guard) |
-| `-model` | `opus` | model for `claude-code`; other request model names pass through (e.g. `opus[1m]`) |
+| `-model` | `sonnet` | model for `claude-code`; other request model names pass through (e.g. `sonnet[1m]`) |
 | `-effort` | `high` | `low` … `max` |
 | `-concurrency` | `4` | parallel rounds; up to 5× as many requests in flight |
 | `-timeout` | `20m` | per round; also the per-process CPU-time limit of the round's processes |
@@ -344,7 +344,7 @@ plan usage: five_hour=46% seven_day=7%
 - **First SIGINT/SIGTERM:** stops accepting requests and drains rounds, for up
   to `-timeout`.
 - **A second signal, or the end of the drain:** kills the rounds still running.
-- **Long engagements** may need a 1M-context model, e.g. `-model 'opus[1m]'`.
+- **Long engagements** may need a 1M-context model, e.g. `-model 'sonnet[1m]'`.
   Availability depends on your plan.
 
 ## Development
