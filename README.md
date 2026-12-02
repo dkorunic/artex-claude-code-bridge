@@ -109,6 +109,45 @@ ARTEX_LLM_STREAM=1                 # keepalives during long rounds avoid client 
 - **1M context:** with `-model 'opus[1m]'`, also raise ARTEX's context window
   setting to 1000K, or it compacts at its 200K default.
 
+### Linux host troubleshooting
+
+- **`dial tcp 172.17.0.1:9898: i/o timeout` from ARTEX:** a host firewall
+  drops container-to-host traffic. Docker opens only FORWARD, not INPUT, and
+  ufw defaults INPUT to DROP. Allow the compose network's bridge interface
+  (`ip -br link`) to reach the port:
+
+  ```sh
+  sudo ufw allow in on br-<id> to any port 9898 proto tcp
+  ```
+
+  The `br-<id>` name changes when the network is recreated. To keep the rule
+  valid, pin it in the compose file
+  (`networks: {default: {driver_opts: {com.docker.network.bridge.name: artex0}}}`)
+  and allow `artex0` instead. Check from the container with
+  `curl -s -o /dev/null -w '%{http_code}' http://host.docker.internal:9898/v1/models`.
+  `401` means the request reached the bridge.
+- **Every sandboxed command fails with `apply-seccomp: write /proc/self/setgroups
+  (nested userns is capability-restricted …): Permission denied`:** an Ubuntu
+  host (also the hypervisor of an LXD/LXC container) applies its AppArmor
+  profile `bwrap-userns-restrict` to `/usr/bin/bwrap`. The profile runs
+  bwrap's children as `unpriv_bwrap`, which denies `CAP_SYS_ADMIN` in nested
+  user namespaces, so Claude Code's seccomp helper can't start. The host's
+  kernel log shows `apparmor="DENIED" … profile="unpriv_bwrap" … capname="sys_admin"`.
+  The bridge never falls back to unsandboxed commands, so the round fails.
+  - **If `kernel.apparmor_restrict_unprivileged_userns` is `0`**, any process
+    can already create user namespaces, so the profile adds nothing. The
+    profile matches by path, so a copy of bwrap earlier in `PATH` avoids it:
+
+    ```sh
+    sudo install -m 0755 /usr/bin/bwrap /usr/local/bin/bwrap   # redo after bubblewrap upgrades
+    ```
+
+    Verified in an LXC on an Ubuntu host: the sandbox starts and still blocks
+    network access and reads of `$HOME`.
+  - **If it is `1`**, unprofiled programs get restricted user namespaces, so
+    the copy isn't expected to help (untested). Give the copy its own AppArmor
+    profile that allows `userns` instead (see Ubuntu's `bwrap-userns-restrict`).
+
 ### Anthropic API key (recommended)
 
 ```sh
