@@ -90,3 +90,59 @@ func TestChatRequestDecode(t *testing.T) {
 		t.Fatalf("decoded %+v", r)
 	}
 }
+
+// A Responses request becomes the equivalent chat request: instructions as a
+// system message, function_call items folded into the assistant turn, flat
+// tools and tool_choice nested, text.format as response_format.
+func TestResponsesToChat(t *testing.T) {
+	body := `{"model":"m","stream":true,"instructions":"be brief","parallel_tool_calls":false,
+	"tools":[{"type":"function","name":"f","description":"d","parameters":{"type":"object"}}],
+	"tool_choice":{"type":"function","name":"f"},
+	"text":{"format":{"type":"json_schema","name":"s","schema":{"type":"object"}}},
+	"input":[{"role":"user","content":[{"type":"input_text","text":"hi"}]},
+	{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]},
+	{"type":"function_call","call_id":"c1","name":"f","arguments":"{}"},
+	{"type":"function_call","call_id":"c2","name":"f","arguments":"{\"a\":1}"},
+	{"type":"reasoning","summary":[]},
+	{"type":"function_call_output","call_id":"c1","output":"done"}]}`
+	var rr ResponsesRequest
+	if err := json.Unmarshal([]byte(body), &rr, Lenient); err != nil {
+		t.Fatal(err)
+	}
+	c, err := rr.ToChat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := c.Messages
+	if len(m) != 4 || m[0].Role != "system" || ContentText(m[0].Content) != "be brief" ||
+		ContentText(m[1].Content) != "hi" || m[2].Role != RoleAssistant || len(m[2].ToolCalls) != 2 ||
+		m[2].ToolCalls[1].Function.Arguments != `{"a":1}` || m[3].Role != "tool" || m[3].ToolCallID != "c1" ||
+		ContentText(m[3].Content) != "done" {
+		t.Fatalf("messages %+v", m)
+	}
+	if mode, name := c.ToolChoiceMode(); mode != "required" || name != "f" {
+		t.Errorf("tool_choice: %s %s", mode, name)
+	}
+	if !c.Stream || c.Model != "m" || *c.ParallelToolCalls || !c.WantsJSON() || c.ResponseFormat.JSONSchema.Name != "s" ||
+		len(c.Tools) != 1 || c.Tools[0].Function.Name != "f" || c.Tools[0].Function.Description != "d" {
+		t.Fatalf("decoded %+v", c)
+	}
+
+	// A string input is one user message.
+	rr = ResponsesRequest{Input: jsontext.Value(`"hello"`)}
+	if c, err := rr.ToChat(); err != nil || len(c.Messages) != 1 || ContentText(c.Messages[0].Content) != "hello" {
+		t.Fatalf("string input: %+v %v", c, err)
+	}
+	for _, bad := range []ResponsesRequest{
+		{},
+		{Input: jsontext.Value(`"x"`), PreviousResponseID: "resp_1"},
+		{Input: jsontext.Value(`"x"`), Conversation: jsontext.Value(`"conv_1"`)},
+		{Input: jsontext.Value(`[{"type":"web_search_call"}]`)},
+		{Input: jsontext.Value(`[{"content":"no role"}]`)},
+		{Input: jsontext.Value(`42`)},
+	} {
+		if _, err := bad.ToChat(); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+}

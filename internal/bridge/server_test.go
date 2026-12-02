@@ -484,3 +484,73 @@ func TestCheckSandboxCanceled(t *testing.T) {
 		t.Fatalf("retry: %v", err)
 	}
 }
+
+// /v1/responses runs the same round: output items for the text and each
+// queued call, usage in Responses names, the Responses event sequence when
+// streamed, and a 400 for stateful requests.
+func TestResponsesEndpoint(t *testing.T) {
+	shortKeepalive(t)
+	bin := filepath.Join(t.TempDir(), "claude") // fakeCLI would discard the prompt
+	err := os.WriteFile(bin, withProbe(`#!/bin/sh
+cat > prompt.txt
+grep -q 'ARTEX instructions' prompt.txt || { echo '{"type":"result","result":"no instructions","usage":{}}'; exit 0; }
+printf '%s\n' '{"name":"a","arguments":{"n":1}}' > calls.jsonl
+sleep 0.1
+echo '{"type":"result","result":"hi","usage":{"input_tokens":3,"output_tokens":2}}'
+`), 0o755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(New(Config{Claude: bin, Python: "python3", Timeout: time.Minute, Concurrency: 1}).Handler())
+	defer srv.Close()
+	req := `"instructions":"sys","tools":[{"type":"function","name":"a","parameters":{"type":"object"}}],"input":"x"`
+
+	code, body := post(t, srv.URL+"/v1/responses", `{`+req+`}`)
+	for _, want := range []string{
+		`"object":"response"`, `"status":"completed"`, `"model":"claude-code"`, `"text":"hi","type":"output_text"`,
+		`"type":"function_call"`, `"name":"a"`, `"arguments":"{\"n\":1}"`, `"input_tokens":3`, `"output_tokens":2`,
+		// Required by strict clients (the openai SDK's Response model).
+		`"parallel_tool_calls":true`, `"tool_choice":"auto"`, `"tools":[{"description":"","name":"a","parameters":{"type":"object"},"strict":false,"type":"function"}]`,
+	} {
+		if code != 200 || !strings.Contains(body, want) {
+			t.Fatalf("missing %s: %d %s", want, code, body)
+		}
+	}
+
+	_, body = post(t, srv.URL+"/v1/responses", `{"stream":true,`+req+`}`)
+	var events []string
+	for line := range strings.Lines(body) {
+		if ev, ok := strings.CutPrefix(strings.TrimSpace(line), "event: "); ok {
+			events = append(events, ev)
+		}
+	}
+	want := "response.created response.in_progress " +
+		"response.output_item.added response.content_part.added response.output_text.delta response.output_text.done response.content_part.done response.output_item.done " +
+		"response.output_item.added response.function_call_arguments.delta response.function_call_arguments.done response.output_item.done response.completed"
+	if got := strings.Join(events, " "); got != want || !strings.HasPrefix(body, ": keepalive") ||
+		strings.Contains(body, "[DONE]") || !strings.Contains(body, `"sequence_number":12`) ||
+		strings.Count(body, `"logprobs":[]`) != 2 {
+		t.Fatalf("events %s\n%s", got, body)
+	}
+
+	if code, body := post(t, srv.URL+"/v1/responses", `{"previous_response_id":"resp_1","input":"x"}`); code != 400 ||
+		!strings.Contains(body, "stateless") {
+		t.Fatalf("previous_response_id: %d %s", code, body)
+	}
+}
+
+// A Responses stream that fails after a keepalive ends with response.failed:
+// an enum error code strict clients accept, the fixed message, no CLI text.
+func TestResponsesStreamFailed(t *testing.T) {
+	shortKeepalive(t)
+	bin := fakeCLI(t, `sleep 0.3; echo '{"type":"result","is_error":true,"api_error_status":429,"result":"SECRET account text"}'`+"\n")
+	srv := httptest.NewServer(New(Config{Claude: bin, Timeout: time.Minute, Concurrency: 1}).Handler())
+	defer srv.Close()
+	code, body := post(t, srv.URL+"/v1/responses", `{"stream":true,"model":"haiku","input":"x"}`)
+	if code != http.StatusOK || !strings.HasPrefix(body, ": keepalive\n\n") || !strings.Contains(body, "event: response.failed\n") ||
+		!strings.Contains(body, `"error":{"code":"rate_limit_exceeded","message":"claude: rate or usage limit reached`) ||
+		!strings.Contains(body, `"model":"haiku"`) || !strings.Contains(body, `"status":"failed"`) ||
+		strings.Contains(body, "SECRET") || strings.Contains(body, "[DONE]") {
+		t.Fatalf("got %d:\n%s", code, body)
+	}
+}

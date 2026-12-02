@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Go bridge: an OpenAI-compatible `/v1/chat/completions` endpoint that runs the
+Go bridge: OpenAI-compatible `/v1/chat/completions` and `/v1/responses` endpoints that run the
 Claude Code CLI (`claude -p`) per request, used as the LLM for the ARTEX
 autonomous pentest platform. See README.md for usage. Stdlib only; keep it that way.
 
@@ -26,8 +26,12 @@ Dependencies only point downwards in this list (no import cycles):
 - `main.go`: flags, startup checks, listeners, graceful shutdown, and the
   version variables that `-ldflags -X main.GitTag=…` sets.
 - `internal/bridge`: `Config` (settings) and `Server` (plus runtime state:
-  the `-concurrency` semaphore and the Extra Usage gate). `Handler`, `chat`,
-  `reply`, the SSE stream, and `complete` (one round). Also `CheckPaths`,
+  the `-concurrency` semaphore and the Extra Usage gate). `Handler`, `serve`
+  (the request path both APIs share, SSE keepalives included), the per-API
+  `apiFormat`s (`chatFormat`; `responsesFormat` in `responses.go`), and
+  `complete` (one round). `/v1/responses` is converted to a `ChatRequest`
+  (`openai.ResponsesRequest.ToChat`) before validation, so every invariant
+  below covers it unchanged; it is stateless (`previous_response_id` → 400). Also `CheckPaths`,
   `LogAuth`, and the HTTP error mapping (`claudeError`).
 - `internal/claudecli`: everything about the `claude` process.
   - `Options.Args`: the lockdown flags; `testdata/cliargs.golden.json` pins them.

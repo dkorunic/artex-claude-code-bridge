@@ -25,9 +25,10 @@ import (
 )
 
 type result struct {
-	content string
-	calls   []openai.ToolCall
-	usage   openai.Usage
+	content    string
+	calls      []openai.ToolCall
+	usage      openai.Usage
+	cacheWrite int // prompt tokens written to the cache (Responses usage only)
 }
 
 // complete runs one Claude Code round for the request.
@@ -125,6 +126,7 @@ func (c *Server) complete(ctx context.Context, model string, req *openai.ChatReq
 	res.usage.CompletionTokens = out.Usage.Output
 	res.usage.TotalTokens = res.usage.PromptTokens + res.usage.CompletionTokens
 	res.usage.PromptTokensDetails.CachedTokens = out.Usage.CacheRead
+	res.cacheWrite = out.Usage.CacheCreation
 	if codeMode {
 		offered := map[string]bool{}
 		for _, s := range specs {

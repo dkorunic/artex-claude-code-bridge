@@ -1,6 +1,6 @@
 # artex-claude-code-bridge
 
-An OpenAI-compatible endpoint (`/v1/chat/completions`, `/v1/models`) backed by
+An OpenAI-compatible endpoint (`/v1/chat/completions`, `/v1/responses`, `/v1/models`) backed by
 the Claude Code CLI. It lets [ARTEX](https://getfailsafe.com/failsafe-artex-safe-fork-security-audit)
 use Claude Code as its LLM.
 
@@ -126,7 +126,9 @@ ARTEX_LLM_PROXY=                   # empty: requests must reach the bridge direc
 ARTEX_LLM_STREAM=1                 # keepalives during long rounds avoid client timeouts
 ```
 
-- **Not `openai-responses`:** the bridge serves only `/v1/chat/completions`.
+- **`openai-responses` works too:** `/v1/responses` runs the same round as
+  chat completions. The bridge is stateless, so send the whole conversation as
+  `input`; `previous_response_id` and `conversation` get a 400.
 - **Linux startup order:** the compose stack gets its own `br-…` network, and
   the bridge picks its Docker listen addresses at startup. Run
   `docker compose up` first, then start or restart the bridge.

@@ -26,19 +26,28 @@ import (
 )
 
 const (
-	modelAlias = "claude-code" // the model name ARTEX profiles use
-	keyType    = "type"
-	keyText    = "text"
-	keyMessage = "message"
-	keyObject  = "object"
-	keyModel   = "model"
-	keyContent = "content"
-	keyRole    = "role"
-	keyCreated = "created"
+	modelAlias  = "claude-code" // the model name ARTEX profiles use
+	keyType     = "type"
+	keyText     = "text"
+	keyMessage  = "message"
+	keyObject   = "object"
+	keyModel    = "model"
+	keyContent  = "content"
+	keyRole     = "role"
+	keyCreated  = "created"
+	keyStatus   = "status"
+	keyName     = "name"
+	keyFunction = "function"
+	keyResponse = "response"
+	keyItem     = "item"
+	keyDelta    = "delta"
+	keyOutIdx   = "output_index"
+	keyPartIdx  = "content_index"
 )
 
 // Handler returns the HTTP handler: client-address filter, browser guard and
-// optional bearer auth in front of /v1/models and /v1/chat/completions.
+// optional bearer auth in front of /v1/models, /v1/chat/completions and
+// /v1/responses.
 func (c *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	model := map[string]any{"id": modelAlias, keyObject: keyModel, keyCreated: 0, "owned_by": "anthropic"}
@@ -53,7 +62,8 @@ func (c *Server) Handler() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, model)
 	})
-	mux.HandleFunc("POST /v1/chat/completions", c.chat)
+	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) { c.serve(w, r, chatFormat) })
+	mux.HandleFunc("POST /v1/responses", func(w http.ResponseWriter, r *http.Request) { c.serve(w, r, responsesFormat) })
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { apiError(w, http.StatusNotFound, "not found") })
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -203,7 +213,7 @@ func checkRequest(req *openai.ChatRequest) string {
 		return "only n=1 is supported"
 	}
 	for _, t := range req.Tools {
-		if t.Type != "" && t.Type != "function" {
+		if t.Type != "" && t.Type != keyFunction {
 			return fmt.Sprintf("unsupported tool type %q (only \"function\")", textutil.Truncate(t.Type, 64))
 		}
 		if t.Function.Name == "" {
@@ -233,7 +243,62 @@ func checkRequest(req *openai.ChatRequest) string {
 	return ""
 }
 
-func (c *Server) chat(w http.ResponseWriter, r *http.Request) {
+// apiFormat is one OpenAI API on the shared round path: parse turns a body
+// into a chat request (an error is a 400), the rest render the outcome.
+type apiFormat struct {
+	parse       func(body []byte) (*openai.ChatRequest, error)
+	reply       func(w http.ResponseWriter, req *openai.ChatRequest, res result)
+	stream      func(s sse, req *openai.ChatRequest, res result)
+	streamError func(s sse, req *openai.ChatRequest, code int, msg string)
+}
+
+var chatFormat = apiFormat{
+	parse: func(body []byte) (*openai.ChatRequest, error) {
+		var req openai.ChatRequest
+		if err := json.Unmarshal(body, &req, openai.Lenient); err != nil {
+			return nil, fmt.Errorf("invalid JSON: %w", err)
+		}
+
+		return &req, nil
+	},
+	reply:  chatReply,
+	stream: chatStream,
+	streamError: func(s sse, _ *openai.ChatRequest, code int, msg string) {
+		s.send("", errorBody(code, msg))
+		s.done()
+	},
+}
+
+// sse writes Server-Sent Events, each under writeTimeout.
+type sse struct {
+	w  http.ResponseWriter
+	rc *http.ResponseController
+}
+
+// send writes one event: an optional "event:" line, then v as JSON data.
+func (s sse) send(event string, v any) {
+	b, err := json.Marshal(v, json.Deterministic(true))
+	if err != nil {
+		log.Printf("encode event: %v", err)
+
+		return
+	}
+	_ = s.rc.SetWriteDeadline(time.Now().Add(writeTimeout))
+	if event != "" {
+		fmt.Fprintf(s.w, "event: %s\n", event)
+	}
+	fmt.Fprintf(s.w, "data: %s\n\n", b)
+}
+
+// done ends a chat stream.
+func (s sse) done() {
+	_ = s.rc.SetWriteDeadline(time.Now().Add(writeTimeout))
+	fmt.Fprint(s.w, "data: [DONE]\n\n")
+}
+
+// serve is the request path both APIs share: in-flight cap, body limits,
+// validation, the round (streamed with keepalives or not) and error status.
+func (c *Server) serve(w http.ResponseWriter, r *http.Request, f apiFormat) {
 	// Bound everything in flight (reading, queued for a slot, running): each
 	// waiter holds its decoded body, so an unbounded queue is a memory DoS.
 	defer c.inflight.Add(-1)
@@ -266,9 +331,9 @@ func (c *Server) chat(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	var req openai.ChatRequest
-	if err := json.Unmarshal(body, &req, openai.Lenient); err != nil {
-		apiError(w, 400, "invalid JSON: "+err.Error())
+	req, err := f.parse(body)
+	if err != nil {
+		apiError(w, 400, err.Error())
 
 		return
 	}
@@ -277,7 +342,7 @@ func (c *Server) chat(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	if msg := checkRequest(&req); msg != "" {
+	if msg := checkRequest(req); msg != "" {
 		apiError(w, 400, msg)
 
 		return
@@ -294,13 +359,21 @@ func (c *Server) chat(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	if !req.Stream {
-		c.reply(ctx, w, model, &req)
+		res, err := c.complete(ctx, model, req)
+		// A client that stops reading must not hold its in-flight slot forever.
+		_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
+		if err != nil {
+			c.writeError(w, err)
+
+			return
+		}
+		f.reply(w, req, res)
 
 		return
 	}
 
 	// Streaming: the CLI result arrives all at once, so keep the connection
-	// alive with SSE comments and then emit the whole answer as chunks.
+	// alive with SSE comments and then emit the whole answer as events.
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	// Canceled when the client stops reading (a keepalive write fails), so a
@@ -321,7 +394,7 @@ func (c *Server) chat(w http.ResponseWriter, r *http.Request) {
 				done <- out{err: errRoundPanic}
 			}
 		}()
-		res, err := c.complete(ctx, model, &req)
+		res, err := c.complete(ctx, model, req)
 		done <- out{res: res, err: err}
 	}()
 	tick := time.NewTicker(keepaliveEvery)
@@ -345,6 +418,23 @@ wait:
 			}
 		}
 	}
+	s := sse{w: w, rc: rc}
+	if o.err != nil {
+		if !committed { // still free to answer 429/503/… with Retry-After
+			c.writeError(w, o.err)
+
+			return
+		}
+		log.Printf("completion failed: %q", o.err.Error())
+		f.streamError(s, req, errStatus(o.err), clientMessage(o.err, c.Timeout))
+
+		return
+	}
+	f.stream(s, req, o.res)
+}
+
+// chatStream emits a finished round as chat.completion.chunk events.
+func chatStream(s sse, req *openai.ChatRequest, res result) {
 	id, created := "chatcmpl-"+textutil.RandHex(12), time.Now().Unix()
 	chunk := func(choices []any, u *openai.Usage) {
 		m := map[string]any{
@@ -353,37 +443,14 @@ wait:
 		if u != nil {
 			m["usage"] = u
 		}
-		b, err := json.Marshal(m, json.Deterministic(true))
-		if err != nil {
-			log.Printf("encode chunk: %v", err)
-
-			return
-		}
-		_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
-		fmt.Fprintf(w, "data: %s\n\n", b)
-	}
-	if o.err != nil {
-		if !committed { // still free to answer 429/503/… with Retry-After, like reply
-			c.writeError(w, o.err)
-
-			return
-		}
-		log.Printf("completion failed: %q", o.err.Error())
-		b, err := json.Marshal(errorBody(errStatus(o.err), clientMessage(o.err, c.Timeout)), json.Deterministic(true))
-		if err != nil {
-			b = []byte(`{"error":{"message":"bridge error","type":"server_error"}}`)
-		}
-		_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
-		fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", b)
-
-		return
+		s.send("", m)
 	}
 	choice := func(delta map[string]any, finish any) []any {
-		return []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}}
+		return []any{map[string]any{"index": 0, keyDelta: delta, "finish_reason": finish}}
 	}
-	chunk(choice(map[string]any{keyRole: openai.RoleAssistant, keyContent: o.res.content}, nil), nil)
-	if len(o.res.calls) > 0 {
-		calls := slices.Clone(o.res.calls)
+	chunk(choice(map[string]any{keyRole: openai.RoleAssistant, keyContent: res.content}, nil), nil)
+	if len(res.calls) > 0 {
+		calls := slices.Clone(res.calls)
 		for i := range calls {
 			calls[i].Index = &i
 		}
@@ -391,25 +458,16 @@ wait:
 	}
 	if req.StreamOptions != nil && req.StreamOptions.IncludeUsage {
 		// As OpenAI does: a last chunk with no choices carries the usage.
-		chunk(choice(map[string]any{}, finishReason(o.res)), nil)
-		chunk([]any{}, &o.res.usage)
+		chunk(choice(map[string]any{}, finishReason(res)), nil)
+		chunk([]any{}, &res.usage)
 	} else { // usage on the finish chunk: not in the spec, but clients tolerate it
-		chunk(choice(map[string]any{}, finishReason(o.res)), &o.res.usage)
+		chunk(choice(map[string]any{}, finishReason(res)), &res.usage)
 	}
-	_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
-	fmt.Fprint(w, "data: [DONE]\n\n")
+	s.done()
 }
 
-// reply answers a non-streaming request with a single chat.completion.
-func (c *Server) reply(ctx context.Context, w http.ResponseWriter, model string, req *openai.ChatRequest) {
-	res, err := c.complete(ctx, model, req)
-	// A client that stops reading must not hold its in-flight slot forever.
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(writeTimeout))
-	if err != nil {
-		c.writeError(w, err)
-
-		return
-	}
+// chatReply answers a non-streaming request with a single chat.completion.
+func chatReply(w http.ResponseWriter, req *openai.ChatRequest, res result) {
 	msg := map[string]any{keyRole: openai.RoleAssistant, keyContent: nullIfEmpty(res.content)}
 	if len(res.calls) > 0 {
 		msg["tool_calls"] = res.calls
@@ -452,6 +510,11 @@ func apiError(w http.ResponseWriter, code int, msg string) {
 // errorBody is an OpenAI-style error object, typed by HTTP status so clients
 // that branch on error.type (retry on rate limits, fail on bad requests) can.
 func errorBody(code int, msg string) map[string]any {
+	return map[string]any{"error": map[string]any{keyMessage: msg, keyType: errorType(code), "code": nil, "param": nil}}
+}
+
+// errorType is the OpenAI error type for an HTTP status.
+func errorType(code int) string {
 	typ := "invalid_request_error"
 	switch {
 	case code == http.StatusUnauthorized:
@@ -466,7 +529,7 @@ func errorBody(code int, msg string) map[string]any {
 		typ = "server_error"
 	}
 
-	return map[string]any{"error": map[string]any{keyMessage: msg, keyType: typ, "code": nil, "param": nil}}
+	return typ
 }
 
 // errStatus is the HTTP status for a failed round: httpError's code, else 502.
