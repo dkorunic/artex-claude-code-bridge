@@ -107,9 +107,9 @@ tasks:
       - task: betteralign
 
   release:
-    desc: Release is handled by GitHub Actions
+    desc: Cut a release via goreleaser (parallelism 4).
     cmds:
-      - echo "Uses Github Actions"
+      - goreleaser release --clean -p 4
 
   gci:
     internal: true
