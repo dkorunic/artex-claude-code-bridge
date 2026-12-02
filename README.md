@@ -126,14 +126,50 @@ ARTEX_LLM_PROXY=                   # empty: requests must reach the bridge direc
 ARTEX_LLM_STREAM=1                 # keepalives during long rounds avoid client timeouts
 ```
 
-- **`openai-responses` works too:** `/v1/responses` runs the same round as
-  chat completions. The bridge is stateless, so send the whole conversation as
-  `input`; `previous_response_id` and `conversation` get a 400.
 - **Linux startup order:** the compose stack gets its own `br-…` network, and
   the bridge picks its Docker listen addresses at startup. Run
   `docker compose up` first, then start or restart the bridge.
 - **1M context:** with `-model 'opus[1m]'`, also raise ARTEX's context window
   setting to 1000K, or it compacts at its 200K default.
+
+#### OpenAI Responses (`openai-responses`)
+
+The bridge also serves `/v1/responses`. A Responses request runs the same
+round as a chat completion: Claude Code gets the same prompt, with the same
+sandbox and limits. So either provider works; use this one if your ARTEX
+setup prefers it. Only the provider line changes:
+
+```sh
+ARTEX_LLM_PROVIDER=openai-responses
+OPENAI_API_KEY=<BRIDGE_API_KEY>
+ARTEX_LLM_MODEL=claude-code
+ARTEX_LLM_BASE_URL=http://host.docker.internal:9898/v1   # the client appends /responses
+ARTEX_LLM_PROXY=
+ARTEX_LLM_STREAM=1
+```
+
+In an ARTEX LLM profile, set **Format** to `openai-responses` and keep the
+other fields from the table above.
+
+- **Stateless:** the bridge stores no responses. Each request must carry the
+  whole conversation as `input` (instructions, messages, `function_call` and
+  `function_call_output` items). A request with `previous_response_id` or
+  `conversation` gets a 400 (`previous_response_id and conversation are not
+  supported`). If ARTEX shows that error, switch back to
+  `ARTEX_LLM_PROVIDER=openai`.
+- **Not supported:** built-in tools (`web_search`, `file_search`, …) get a
+  400. Only `function` tools are offered to Claude Code, and ARTEX executes them.
+  `GET /v1/responses/{id}` returns 404.
+- **Check it by hand** before pointing ARTEX at it:
+
+  ```sh
+  curl -s http://127.0.0.1:9898/v1/responses \
+    -H "Authorization: Bearer $BRIDGE_API_KEY" -H 'Content-Type: application/json' \
+    -d '{"model":"claude-code","input":"Reply with exactly: pong"}'
+  ```
+
+  The reply is an `"object":"response"` whose `output` holds a `message`
+  item with an `output_text` part.
 
 ### Linux host troubleshooting
 
