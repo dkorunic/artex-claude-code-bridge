@@ -212,8 +212,11 @@ func CheckSettings(ctx context.Context, binary string, args, env []string, dir s
 }
 
 // CheckLogin reports the CLI's login state at startup, so a logged-out CLI
-// shows up here rather than as a 502 on ARTEX's first round.
-func CheckLogin(binary string, passEnv []string) {
+// shows up here rather than as a 502 on ARTEX's first round. It returns the
+// account's email (never logged) for outbound redaction: with a claude.ai
+// login the CLI puts it into every prompt (verified; an apiKeyHelper, i.e.
+// -api-key-file, leaves it out).
+func CheckLogin(binary string, passEnv []string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cmd := groupCommand(ctx, binary, time.Minute, "auth", "status", "--json")
@@ -223,18 +226,24 @@ func CheckLogin(binary string, passEnv []string) {
 		LoggedIn         bool   `json:"loggedIn"`
 		AuthMethod       string `json:"authMethod"`
 		SubscriptionType string `json:"subscriptionType"`
+		Email            string `json:"email"`
 	}
 	if json.Unmarshal(out, &st, lenient) != nil {
 		log.Printf("WARNING: could not check Claude Code login (%v); run `%s auth status`", err, binary)
 
-		return
+		return ""
 	}
 	if !st.LoggedIn {
 		log.Printf("WARNING: Claude Code is not logged in; every round will fail. Run `%s auth login` or use -api-key-file", binary)
 
-		return
+		return ""
 	}
 	log.Printf("Claude Code login: %s (%s)", st.AuthMethod, st.SubscriptionType)
+	if st.Email != "" {
+		log.Print("WARNING: with this login the CLI puts the account's email address into every prompt, so a model hijacked by target output could try to leak it through a tool call. The bridge redacts it from responses, but not encoded forms; -api-key-file keeps it out of prompts entirely")
+	}
+
+	return st.Email
 }
 
 // groupCommand runs binary in its own process group, killed as a whole when

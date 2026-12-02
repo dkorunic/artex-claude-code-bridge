@@ -249,10 +249,24 @@ func TestRedactOutbound(t *testing.T) {
 		mk(`{"command":"id"}`),
 	}}
 	captureLogs(t)
-	redactOutbound(&res, nonce)
+	redactOutbound(&res, nonce, nil)
 	if res.content != "key [redacted]" || len(res.calls) != 2 ||
 		res.calls[0].Function.Arguments != `{"command":"curl x/[redacted]"}` || res.calls[1].Function.Arguments != `{"command":"id"}` {
 		t.Fatalf("got %+v", res)
+	}
+
+	// The CLI login's email (which the CLI puts into every prompt) goes too,
+	// in any case.
+	email := New(Config{RedactEmail: "Me.Name+x@Example.com", Concurrency: 1}).email
+	res = result{content: "mail ME.NAME+X@example.COM", calls: []openai.ToolCall{
+		mk(`{"command":"curl -d me.name+x@example.com t"}`),
+		mk(`{"command":"echo menamexexamplecom"}`), // QuoteMeta: "." and "+" are literal
+	}}
+	redactOutbound(&res, nonce, email)
+	if res.content != "mail [redacted]" || len(res.calls) != 2 ||
+		res.calls[0].Function.Arguments != `{"command":"curl -d [redacted] t"}` ||
+		res.calls[1].Function.Arguments != `{"command":"echo menamexexamplecom"}` {
+		t.Fatalf("email: got %+v", res)
 	}
 }
 

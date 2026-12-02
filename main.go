@@ -101,7 +101,7 @@ func main() {
 	}
 	c.LogAuth()
 	if c.KeyFile == "" { // the API key file authenticates, not the CLI login
-		claudecli.CheckLogin(c.Claude, c.PassEnv)
+		c.RedactEmail = claudecli.CheckLogin(c.Claude, c.PassEnv)
 	}
 	if err := makePrivateDir(c.DebugDir); err != nil {
 		log.Fatal(err)

@@ -176,9 +176,14 @@ func TestCheckLogin(t *testing.T) {
 		{`echo garbage; exit 1`, "could not check Claude Code login"},
 	} {
 		logs := captureLog(t)
-		CheckLogin(fakeCLI(t, tc.script+"\n"), nil)
+		email := CheckLogin(fakeCLI(t, tc.script+"\n"), nil)
 		if got := logs.String(); !strings.Contains(got, tc.want) || strings.Contains(got, "example.com") || strings.Contains(got, "Acme") {
 			t.Errorf("%s: log %q", tc.script, got)
+		}
+		// The email is returned for redaction (and the exposure warned about), never logged.
+		if strings.Contains(tc.script, "me@example.com") != (email == "me@example.com") ||
+			(email != "") != strings.Contains(logs.String(), "email address into every prompt") {
+			t.Errorf("%s: email %q, log %q", tc.script, email, logs.String())
 		}
 	}
 	// It runs `auth status --json` with the allowlisted environment only.

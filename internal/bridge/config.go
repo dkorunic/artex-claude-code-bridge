@@ -35,6 +35,7 @@ type Config struct {
 	Claude, Model, Effort, Python, WorkRoot, APIKey string
 	KeyFile, DebugDir                               string
 	IsolationRoot                                   string // shared parent of all bridges' run roots; denied to agents
+	RedactEmail                                     string // the CLI login's email, removed from responses (see redactOutbound)
 	PassEnv                                         []string
 	Guard                                           netguard.Guard
 	Timeout                                         time.Duration
@@ -57,6 +58,7 @@ type Server struct { // betteralign:ignore (embedded Config stays first)
 	slotMu       sync.Mutex
 	slotBusy     []bool   // work-dir slots in use, one per -concurrency slot (see roundDir)
 	sessions     []string // fixed CLI session ID per slot
+	email        *regexp.Regexp
 }
 
 // New returns a Server for cfg, allowing cfg.Concurrency parallel rounds.
@@ -67,10 +69,16 @@ func New(cfg Config) *Server {
 		sessions[i] = h[:8] + "-" + h[8:12] + "-4" + h[13:16] + "-8" + h[17:20] + "-" + h[20:]
 	}
 
-	return &Server{
+	s := &Server{
 		Config: cfg, sem: make(chan struct{}, cfg.Concurrency), denyRead: denyReadPaths(cfg),
 		slotBusy: make([]bool, cfg.Concurrency), sessions: sessions,
 	}
+	if cfg.RedactEmail != "" {
+		// (?i) folds case on the original text: no offsets from a lowered copy.
+		s.email = regexp.MustCompile("(?i)" + regexp.QuoteMeta(cfg.RedactEmail))
+	}
+
+	return s
 }
 
 // denyReadPaths are the paths, beyond $HOME, that no round's agent may read:

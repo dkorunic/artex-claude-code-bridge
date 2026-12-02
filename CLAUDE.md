@@ -185,6 +185,15 @@ on:
     `strings.ToLower(text)`) and slice `text` with its offsets: byte lengths
     change (U+212A shrinks, U+023A grows), which once let the nonce survive
     or panicked (`TestRedactLengthChangingRunes`, `TestDefuseLookalikes`).
+  - **Login email:** with a claude.ai login (no `-api-key-file`) the CLI
+    puts the account's email into every prompt as a `userEmail` reminder.
+    Verified through a logging proxy; there is no flag to stop it, and an
+    `apiKeyHelper` leaves it out. `CheckLogin` returns it, never logs it, and
+    warns. `Config.RedactEmail` → `Server.email` (`(?i)` + `QuoteMeta`, so
+    case folds on the original text). `redactOutbound` strips it like the
+    nonce. Arguments are unescaped by `canonicalJSON` first, so `@`
+    can't hide it. Verified live: a model told to `echo` the email returned
+    `[redacted]`.
   - `redactOutbound` also redacts the nonce from the assistant text and
     call arguments returned to the client, so a hijacked model can't hand it
     to a target. Residual risk: a deliberately *encoded* leak (base64, split

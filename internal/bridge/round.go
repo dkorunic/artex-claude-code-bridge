@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -146,7 +147,7 @@ func (c *Server) complete(ctx context.Context, model string, req *openai.ChatReq
 			res.calls = res.calls[:1]
 		}
 	}
-	redactOutbound(&res, codemode.ConversationNonce(req.Messages))
+	redactOutbound(&res, codemode.ConversationNonce(req.Messages), c.email)
 	// Where the time went: queue = waiting for a -concurrency slot, api = model
 	// calls, overhead = everything else in the CLI (boot, tools, sandbox).
 	wall := time.Since(start)
@@ -252,14 +253,25 @@ func (c *Server) raiseOverage(until int64) {
 // client: assistant text and queued call arguments. A hijacked model told to
 // leak it (e.g. into a command aimed at a target) would hand an attacker the
 // key to forging prompt headings and markers. Calls whose arguments stop
-// being valid JSON after redaction are dropped.
-func redactOutbound(res *result, nonce string) {
-	res.content = codemode.Redact(res.content, nonce)
+// being valid JSON after redaction are dropped. email (if set) is the CLI
+// login's address, which the CLI puts into every prompt: it is removed the
+// same way. Arguments are already unescaped (canonicalJSON), so \u0040 can't
+// hide it; deliberately encoded forms (base64, split) still can.
+func redactOutbound(res *result, nonce string, email *regexp.Regexp) {
+	redact := func(s string) string {
+		s = codemode.Redact(s, nonce)
+		if email != nil {
+			s = email.ReplaceAllLiteralString(s, "[redacted]")
+		}
+
+		return s
+	}
+	res.content = redact(res.content)
 	calls := res.calls[:0]
 	for _, tc := range res.calls {
-		args := codemode.Redact(tc.Function.Arguments, nonce)
+		args := redact(tc.Function.Arguments)
 		if args != tc.Function.Arguments && !jsontext.Value(args).IsValid() {
-			log.Printf("dropped call to %q: arguments carried the nonce", textutil.Truncate(tc.Function.Name, 80))
+			log.Printf("dropped call to %q: arguments carried a redacted secret", textutil.Truncate(tc.Function.Name, 80))
 
 			continue
 		}
